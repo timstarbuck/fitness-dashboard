@@ -88,3 +88,57 @@ export function addDays(d: Date, days: number): Date {
   r.setDate(r.getDate() + days);
   return r;
 }
+
+/** Offset (in minutes) of TIME_ZONE at instant `d` (positive = east of UTC). */
+function tzOffsetMinutes(d: Date): number {
+  const fmt = new Intl.DateTimeFormat("en-US", {
+    timeZone: TIME_ZONE,
+    hour12: false,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  });
+  const parts = fmt.formatToParts(d);
+  const get = (type: string) => Number(parts.find((p) => p.type === type)?.value ?? 0);
+  // Reconstruct the wall-clock time as if it were UTC; the difference is the zone offset.
+  const wall = Date.UTC(get("year"), get("month") - 1, get("day"), get("hour") % 24, get("minute"), get("second"));
+  return (wall - d.getTime()) / 60_000;
+}
+
+/** The UTC instant of midnight (00:00) on the given calendar date in TIME_ZONE. */
+export function startOfDayInTimeZone(year: number, month: number, day: number): Date {
+  const midnightUtc = Date.UTC(year, month - 1, day);
+  // Two passes are enough to converge even across DST transitions.
+  const first = new Date(midnightUtc - tzOffsetMinutes(new Date(midnightUtc)) * 60_000);
+  return new Date(midnightUtc - tzOffsetMinutes(first) * 60_000);
+}
+
+/** The UTC instant of midnight (user TZ) on the calendar day containing `d`. */
+export function startOfCalendarDay(d: Date): Date {
+  const { year, month, day } = partsInTimeZone(d);
+  return startOfDayInTimeZone(year, month, day);
+}
+
+/** The UTC instant of the most recent Sunday 00:00 (user TZ) on or before `d`. */
+export function sundayWeekStart(d: Date): Date {
+  const { year, month, day } = partsInTimeZone(d);
+  // Rebuild as a UTC date so the weekday math is independent of server TZ.
+  const target = new Date(Date.UTC(year, month - 1, day));
+  target.setUTCDate(target.getUTCDate() - target.getUTCDay()); // getUTCDay(): 0 = Sunday
+  return startOfDayInTimeZone(target.getUTCFullYear(), target.getUTCMonth() + 1, target.getUTCDate());
+}
+
+/** The UTC instant of the first day of `d`'s month (user TZ), at 00:00. */
+export function monthStart(d: Date): Date {
+  const { year, month } = partsInTimeZone(d);
+  return startOfDayInTimeZone(year, month, 1);
+}
+
+/** The UTC instant of January 1st of `d`'s year (user TZ), at 00:00. */
+export function yearStart(d: Date): Date {
+  const { year } = partsInTimeZone(d);
+  return startOfDayInTimeZone(year, 1, 1);
+}

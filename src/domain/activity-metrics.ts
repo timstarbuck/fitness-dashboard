@@ -1,5 +1,6 @@
-import { addDays, calendarDateKey, formatDayLabel, isoWeekKey, monthKey, yearKey } from "../lib/dates";
+import { addDays, calendarDateKey, formatDayLabel, isoWeekKey, monthKey, monthStart, startOfCalendarDay, sundayWeekStart, yearKey, yearStart } from "../lib/dates";
 import { METERS_PER_MILE, isRunningActivity } from "../lib/formatting";
+import { activityTypeLabel, canonicalActivityType, distanceUnitForType } from "./activity-types";
 import type { ActivitySummary, DistanceUnit } from "./types";
 
 // ---------------------------------------------------------------------------
@@ -83,6 +84,72 @@ export function dailyDistanceSeries(acts: ActivitySummary[], days = 7, now: Date
   return out;
 }
 
+export interface TypeDistanceRow {
+  type: string; // canonical key (e.g. "running")
+  label: string; // display text (e.g. "Running")
+  unit: DistanceUnit | "minutes"; // rowing is meters, everything else miles; minutes for types without distance
+  week: number;
+  month: number;
+  year: number;
+}
+
+interface TypeAccumulator {
+  sessions: Record<PeriodKey, number>; // session count per window
+  meters: Record<PeriodKey, number>; // distance per window (raw meters)
+  seconds: Record<PeriodKey, number>; // time per window
+  totalMeters: number; // all input activities — classifies distance vs. time types
+}
+
+/**
+ * Totals per canonical activity type over the week/month/year windows. Distance types use their
+ * own unit (miles/meters); types without any distance show total time in minutes. Only types
+ * with at least one session in a window are included (the year window is the superset of
+ * week/month in both modes). Distance rows sort first (by year meters), then time rows (by
+ * year minutes) — never comparing across units.
+ */
+export function distanceTotalsByType(acts: ActivitySummary[], mode: TimeframeMode, now: Date = new Date()): TypeDistanceRow[] {
+  const periods: PeriodKey[] = ["week", "month", "year"];
+  const starts = new Map<PeriodKey, Date>(periods.map((p) => [p, periodWindowStart(mode, p, now)]));
+  const acc = new Map<string, TypeAccumulator>();
+  for (const a of acts) {
+    const type = canonicalActivityType(a.activityType);
+    if (!type) continue;
+    let entry = acc.get(type);
+    if (!entry) {
+      entry = { sessions: { week: 0, month: 0, year: 0 }, meters: { week: 0, month: 0, year: 0 }, seconds: { week: 0, month: 0, year: 0 }, totalMeters: 0 };
+      acc.set(type, entry);
+    }
+    const meters = a.distance ?? 0;
+    entry.totalMeters += meters;
+    for (const p of periods) {
+      if (a.startTimeGmt >= starts.get(p)! && a.startTimeGmt <= now) {
+        entry.sessions[p] += 1;
+        entry.meters[p] += meters;
+        entry.seconds[p] += a.durationSeconds ?? 0;
+      }
+    }
+  }
+
+  const byYear = (get: (e: TypeAccumulator) => number) => (x: [string, TypeAccumulator], y: [string, TypeAccumulator]) =>
+    get(y[1]) !== get(x[1]) ? get(y[1]) - get(x[1]) : x[0].localeCompare(y[0]);
+  const visible = [...acc.entries()].filter(([, e]) => e.sessions.year > 0);
+  const distanceRows = visible.filter(([, e]) => e.totalMeters > 0).sort(byYear((e) => e.meters.year));
+  const timeRows = visible.filter(([, e]) => e.totalMeters <= 0).sort(byYear((e) => e.seconds.year));
+
+  const toRow = ([type, e]: [string, TypeAccumulator]): TypeDistanceRow => {
+    const useTime = e.totalMeters <= 0; // no distance at all -> show time in minutes
+    const unit: DistanceUnit | "minutes" = useTime ? "minutes" : distanceUnitForType(type);
+    const value = (p: PeriodKey) => {
+      if (useTime) return Math.round(e.seconds[p] / 60);
+      const m = e.meters[p];
+      return unit === "miles" ? round1(m / METERS_PER_MILE) : Math.round(m);
+    };
+    return { type, label: activityTypeLabel(type), unit, week: value("week"), month: value("month"), year: value("year") };
+  };
+
+  return [...distanceRows, ...timeRows].map(toRow);
+}
+
 // ---------------------------------------------------------------------------
 // Range + window helpers
 // ---------------------------------------------------------------------------
@@ -104,6 +171,35 @@ export function rangeStartDate(range: DateRange, now: Date = new Date()): Date |
 /** Start of the trailing window for trend charts (~6 months, covers weekly + monthly). */
 export function trendWindowStart(now: Date = new Date()): Date {
   return addDays(now, -182);
+}
+
+export type TimeframeMode = "rolling" | "current";
+export type PeriodKey = "week" | "month" | "year";
+
+/**
+ * Start instant of a (mode, period) window. Rolling = N calendar days including today;
+ * current = the in-progress Sunday week / month / year (user TZ).
+ */
+export function periodWindowStart(mode: TimeframeMode, period: PeriodKey, now: Date = new Date()): Date {
+  if (mode === "current") {
+    switch (period) {
+      case "week":
+        return sundayWeekStart(now);
+      case "month":
+        return monthStart(now);
+      case "year":
+        return yearStart(now);
+    }
+  }
+  // Calendar-day based: midnight of (N-1) days ago through now, i.e. N calendar days including today.
+  switch (period) {
+    case "week":
+      return startOfCalendarDay(addDays(now, -6)); // 7 days
+    case "month":
+      return startOfCalendarDay(addDays(now, -29)); // 30 days
+    case "year":
+      return startOfCalendarDay(addDays(now, -364)); // 365 days
+  }
 }
 
 function round1(n: number): number {
