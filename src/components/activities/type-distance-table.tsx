@@ -6,9 +6,20 @@ const PERIOD_HEADERS: Record<TimeframeMode, Record<PeriodKey, string>> = {
   current: { week: "This week", month: "This month", year: "This year" },
 };
 
+/** Header for the trailing average-per-day column, keyed to the selected range. */
+const PER_DAY_HEADERS: Record<TimeframeMode, string> = {
+  rolling: "Avg / day (365d)",
+  current: "Avg / day (YTD)",
+};
+
 function formatValue(value: number, unit: TypeDistanceRow["unit"]): string {
   if (unit === "minutes") return `${Math.round(value).toLocaleString()} min`;
   return unit === "miles" ? `${value.toFixed(1)} mi` : `${Math.round(value).toLocaleString()} m`;
+}
+
+function formatPerDay(value: number, unit: TypeDistanceRow["unit"]): string {
+  if (unit === "minutes") return `${value.toFixed(1)} min/day`;
+  return unit === "miles" ? `${value.toFixed(2)} mi/day` : `${Math.round(value).toLocaleString()} m/day`;
 }
 
 export function TypeDistanceTable({ rows, mode }: { rows: TypeDistanceRow[]; mode: TimeframeMode }) {
@@ -30,6 +41,7 @@ export function TypeDistanceTable({ rows, mode }: { rows: TypeDistanceRow[]; mod
                     {PERIOD_HEADERS[mode][p]}
                   </th>
                 ))}
+                <th className="p-2 text-right font-medium">{PER_DAY_HEADERS[mode]}</th>
               </tr>
             </thead>
             <tbody>
@@ -44,6 +56,7 @@ export function TypeDistanceTable({ rows, mode }: { rows: TypeDistanceRow[]; mod
                       {formatValue(r[p], r.unit)}
                     </td>
                   ))}
+                  <td className="p-2 text-right tabular-nums">{formatPerDay(r.perDay, r.unit)}</td>
                 </tr>
               ))}
             </tbody>

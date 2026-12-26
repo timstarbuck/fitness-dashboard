@@ -91,6 +91,7 @@ export interface TypeDistanceRow {
   week: number;
   month: number;
   year: number;
+  perDay: number; // average over the year window, in the row's unit (miles/meters/minutes per calendar day)
 }
 
 interface TypeAccumulator {
@@ -110,6 +111,8 @@ interface TypeAccumulator {
 export function distanceTotalsByType(acts: ActivitySummary[], mode: TimeframeMode, now: Date = new Date()): TypeDistanceRow[] {
   const periods: PeriodKey[] = ["week", "month", "year"];
   const starts = new Map<PeriodKey, Date>(periods.map((p) => [p, periodWindowStart(mode, p, now)]));
+  // Calendar days in the year window (365 rolling; day-of-year for current) — divisor for per-day averages.
+  const yearDays = inclusiveCalendarDays(starts.get("year")!, now);
   const acc = new Map<string, TypeAccumulator>();
   for (const a of acts) {
     const type = canonicalActivityType(a.activityType);
@@ -144,7 +147,12 @@ export function distanceTotalsByType(acts: ActivitySummary[], mode: TimeframeMod
       const m = e.meters[p];
       return unit === "miles" ? round1(m / METERS_PER_MILE) : Math.round(m);
     };
-    return { type, label: activityTypeLabel(type), unit, week: value("week"), month: value("month"), year: value("year") };
+    const perDay = useTime
+      ? round1(e.seconds.year / 60 / yearDays)
+      : unit === "miles"
+        ? round2(e.meters.year / METERS_PER_MILE / yearDays)
+        : Math.round(e.meters.year / yearDays);
+    return { type, label: activityTypeLabel(type), unit, week: value("week"), month: value("month"), year: value("year"), perDay };
   };
 
   return [...distanceRows, ...timeRows].map(toRow);
@@ -204,4 +212,15 @@ export function periodWindowStart(mode: TimeframeMode, period: PeriodKey, now: D
 
 function round1(n: number): number {
   return Math.round(n * 10) / 10;
+}
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+/** Inclusive calendar-day span between two instants (user TZ), e.g. Jan 1 → Nov 20 = 324 days. */
+function inclusiveCalendarDays(start: Date, end: Date): number {
+  const s = Date.parse(`${calendarDateKey(start)}T00:00:00Z`);
+  const e = Date.parse(`${calendarDateKey(end)}T00:00:00Z`);
+  return Math.round((e - s) / 86_400_000) + 1;
 }
