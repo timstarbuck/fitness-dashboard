@@ -258,4 +258,23 @@ describe("distanceTotalsByType", () => {
     expect(running.unit).toBe("miles"); // classified by all-time distance, so the unit is stable across modes
     expect(running.week).toBe(5); // 8 km ≈ 5 mi
   });
+
+  it("averages the year window per calendar day (365d rolling, YTD current)", () => {
+    const acts = [
+      act({ activityType: "running", startTimeGmt: new Date("2026-11-19T15:00:00Z"), distance: 100_000 }), // 100 km
+      act({ activityType: "rowing", startTimeGmt: new Date("2026-11-19T15:00:00Z"), distance: 6_000 }),
+      act({ activityType: "yoga", startTimeGmt: new Date("2026-11-19T15:00:00Z"), distance: 0, durationSeconds: 36_000 }), // 10 h
+    ];
+    const [running, rowing, yoga] = distanceTotalsByType(acts, "rolling", NOW);
+    // Rolling year window is exactly 365 calendar days.
+    expect(running.perDay).toBe(0.17); // 100 km ≈ 62.1 mi / 365
+    expect(rowing.perDay).toBe(16); // 6000 m / 365 ≈ 16.4
+    expect(yoga.perDay).toBe(1.6); // 600 min / 365 ≈ 1.6
+
+    const [runningCur, rowingCur, yogaCur] = distanceTotalsByType(acts, "current", NOW);
+    // Current year window is Jan 1 → Nov 20 = 324 calendar days.
+    expect(runningCur.perDay).toBe(0.19); // 62.1 mi / 324
+    expect(rowingCur.perDay).toBe(19); // 6000 m / 324 ≈ 18.5
+    expect(yogaCur.perDay).toBe(1.9); // 600 min / 324 ≈ 1.85
+  });
 });
